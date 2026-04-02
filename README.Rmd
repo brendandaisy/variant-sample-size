@@ -11,36 +11,36 @@ knitr::opts_chunk$set(echo = TRUE)
 
 * `tmax` The number of time points (days, weeks, etc.) to do surveillance
 * `q0` The initial proportion of the variant when sampling begins. For example, for a novel variant of concern a reasonable setting would be $1/N$ where $N$ is the current number of confirmed hospitalizations in your health care system
-* `r` The true growth advantage. Because the growth advantage is the thing we are trying to estimate, we of course don't know what it is (isn't frequentist statistics fun?). Instead, there are two good ways to think about this input
+* `r` The true growth advantage. Because the growth advantage is the thing we are trying to estimate, we of course don't know what it is. Instead, there are two good ways to think about this input
     1. It is the fastest growing variant you would like to learn with a given accuracy. For            example, setting `r` to an Omicron-like growth (e.g. $0.84/week$) means that the sample size       will have the intended accuracy for all growth advantages between $0$ and $0.84$ in the future
     2. A best "first guess" for the growth advantage. For example, you may first collect sequences
     to accurately detect an Omicron-like growth rate, however, after a few weeks it becomes 
-    clear the VOC is actually growing more slowly. Reducing the input for `r` and rerunning the        calculator would then reduce the necessary sample size for the coming weeks.
+    clear the VOC is actually growing more slowly. Reducing the input for `r` and rerunning the        calculator would then reduce the necessary sample size for the coming weeks, while still ensuring accuracy goals are reached.
 
 ## Examples
 
-First we'll need to load the following scripts:
+First we'll need to source the following scripts:
 ```{r, message=FALSE}
 source("src/growth-model.R")
-source("src/nopt-single-param.R")
+source("src/accuracy-calculator.R")
 ```
 
-Then, we set the following inputs. We would like to detect a VOC growth advantage within `tmax=8` weeks, with initial proportion `q0=1/10,000`. For the nominal growth advantage, we use an Omicron-like estimate of $r=0.12$ per day, and convert it to a weekly timescale.
+Then, we set the following inputs. We would like to estimate the growth advantage of a novel variant of interest within `tmax=8` weeks, with initial proportion `q0=1/10,000`. For the nominal growth advantage, we use an Omicron-like estimate of $r=0.12$ per day, and convert it to a weekly timescale.
 ```{r}
 tmax <- 8
 q0 <- 1e-4
 r <- 0.12*7
 ```
 
-Then, the optimal number of sequences to collect for an accuracy of 15% and with the default 95% confidence, we call the function
+Then, for the optimal number of sequences to collect for a (relative) accuracy of 15% and with the default 95% confidence, we call the function
 
 ```{r}
-nopt_single_param(tmax, q0, r, error=0.15*r)
+nopt_growth_adv(tmax, q0, r)
 ```
 
-If instead we only wanted 25% and with 85% confidence, use
+If instead we only wanted 25% and with 80% confidence, use
 ```{r}
-nopt_single_param(tmax, q0, r, error=0.25*r, level=0.85)
+nopt_growth_adv(tmax, q0, r, error=0.25, level=0.2)
 ```
 As you can see, lowering our tolerance for accuracy or confidence level can significantly reduce the number of sequences needed to collect each week.
 

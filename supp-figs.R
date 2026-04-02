@@ -1,9 +1,10 @@
 library(tidyverse)
 library(cowplot)
-library(geomtextpath)
 
 source("src/growth-model.R")
-source("src/nopt-single-param.R")
+source("src/accuracy-calculator.R")
+
+theme_set(theme_half_open())
 
 pal_discrete <- c("#008080", "#70a494", "#b4c8a8", "#f6edbd", "#ebaa6aff", "#de8a5a", "#ca562cff")
 
@@ -114,6 +115,273 @@ ggplot(err_form, aes(n, err, col=r)) +
 ggsave("figs/error-vs-n.pdf", width=2.5, height=2.4)
 
 ggsave("figs/error-asymp-vs-mc-2.pdf", width=5, height=3.5)
+
+# Appendix B.1: total sequences by prevalence are similar for different r---------
+library(pracma)
+library(glue)
+
+find_near_r <- function(qmax, q0, r) {
+    a <- 1/q0 - 1
+    tmax <- find_tmax(qmax, q0, r, round=TRUE)
+    -1/tmax * log((1-qmax)/(a*qmax))
+}
+
+find_near_qmax <- function(qmax, q0, r) {
+    a <- 1/q0 - 1
+    tmax <- find_tmax(qmax, q0, r, round=TRUE)
+    exp(r*tmax)/(a + exp(r*tmax))
+}
+
+info_tau <- function(tau, q0, r) {
+    a <- 1/q0 - 1
+    (tau^2 / r^2) * (a*exp(-tau)) / (1 + a*exp(-tau))^2
+}
+
+# warnings are from bad logic in polylog, but are OK for q0 less than around 0.35
+info_tau_int <- function(q, q0, r) {
+    a <- 1/q0 - 1
+    aq <- a*q
+    # ret <- log((1-q)/aq) * q*log((1-q)/aq) + 2*log(1/(1-q))
+    ret <- log(a) - log(1 - q) + log(q)
+    ret <- ret * ((q + 2)*log(a) - 2*log(-a/(q - 1)) - q*log(1 - q) + q*log(q))
+    ret <- ret - 2*polylog(q/(q-1), 2) + 2*polylog(-1/a, 2)
+    ret
+}
+
+## panel A: scaled information as a function of tau
+q0 <- 1e-4
+qmax <- 0.6
+r <- c(0.01, 0.2, 0.6)
+
+info_times <- expand_grid(qmax, q0, r) |> 
+    rowwise() |> 
+    mutate(
+        qmax=find_near_qmax(qmax, q0, r),
+        tmax=find_tmax(qmax, q0, r),
+        ts=list(1:tmax),
+        info=list(info_per_t(ts, q0, r)),
+        info_tau=list(info_tau(ts*r, q0, r))
+    ) |> 
+    unnest(cols=c(ts, info, info_tau))
+
+# total information is proportional to r^3:
+info_times |> 
+    group_by(r, q0, tmax) |> 
+    reframe(sinfo=sum(info)) |> # * r : difference between tau steps
+    mutate(c=sinfo * r^3)
+
+p1 <- info_times |>
+    ggplot(aes(ts*r, info * r^(2), col=as.factor(r))) +
+    geom_step(direction="vh", linewidth=1.01) +
+    geom_vline(
+        aes(xintercept=tmax*r), 
+        col="gray70", linetype="dashed", linewidth=1
+    ) +
+    scale_color_manual(values=pal_discrete[c(1, 3, 5)]) +
+    labs(x="time * r", y="scaled information", col="growth\nadvantage")
+
+## panel B: difference between limiting integral and the sum
+qmax <- c(0.05, 0.15, 0.3)
+q0 <- c(0.01, 1e-3, 1e-4)
+r <- seq(0.45, 0.01, length.out=60)
+
+info_dec_r <- expand_grid(qmax, q0, r) |> 
+    rowwise() |> 
+    mutate(
+        r=find_near_r(qmax, q0, r),
+        tmax=find_tmax(qmax, q0, r),
+        ts=list(1:tmax),
+        info=list(info_per_t(ts, q0, r))
+    ) |> 
+    unnest(cols=c(ts, info))
+
+p2 <- info_dec_r |> 
+    group_by(r, q0, qmax, tmax) |> 
+    reframe(sinfo=sum(info)) |> 
+    rowwise() |> 
+    mutate(info_ana=info_tau_int(qmax, q0, r)*r^(-3)) |> 
+    ungroup() |> 
+    arrange(q0, qmax, r) |> 
+    filter(sinfo <= lag(sinfo)) |> 
+    mutate(
+        rel_diff=abs(sinfo-info_ana)/sinfo,
+        label=glue("q_tol={qmax}, q_0=1e{as.integer(log10(q0))}")
+    ) |> 
+    filter(label %in% c(
+        "q_tol=0.05, q_0=1e-3",
+        "q_tol=0.15, q_0=1e-4",
+        "q_tol=0.3, q_0=1e-2",
+        "q_tol=0.3, q_0=1e-4"
+    )) |> 
+    ggplot(aes(r, rel_diff, col=label)) +
+    geom_line(linewidth=1.01) +
+    labs(x="r", y="relative difference", col=NULL) +
+    scale_y_continuous(labels=scales::label_percent()) +
+    scale_x_reverse() +
+    scale_color_manual(values=pal_discrete[c(6, 2, 3, 7)]) +
+    theme(
+        legend.position="inside",
+        legend.position.inside=c(0.65, 0.75),
+        plot.margin=margin(0.175, 2.5, 0, 0.1, "cm")
+    )
+
+plot_grid(p1, p2, rel_widths=c(1, 0.9), labels="AUTO", align="h", axis="b")
+ggsave("figs/ntot-ana-supp-fig.pdf", width=10, height=3.9)
+
+## graceyard for this section:
+# r <- 0.12
+# q0 <- 1e-4
+# qmax <- seq(0.01, 0.99, length.out=80)
+# # note we're already accounting for 'rounding' to the nearest tmax:
+# tmax <- find_tmax(qmax, q0, r) |> unique()
+# 
+# plot(map_dbl(tmax, ~var_prev(., q0, r)/final_prevalence(., q0, r)^2))
+# plot(map_dbl(tmax, ~nopt_prev_denom(., q0, r)))
+# 
+# nopt_prev_ana <- function(tmax, q0, r) {
+#     a <- 1/q0 - 1
+#     ts <- 1:tmax
+#     num <- tmax^2*a^2*exp(-2*r*tmax) * (1 + a*exp(-r*tmax))^(-2)
+#     denom <- sum((ts^2*a*exp(-r*ts)) / (1+a*exp(-r*ts))^2)
+#     return(num / denom)
+# }
+# 
+# nopt_prev_ana_num <- function(tmax, q0, r) {
+#     a <- 1/q0 - 1
+#     a*exp(-r*tmax)
+# }
+# 
+# nopt_prev_denom <- function(tmax, q0, r) {
+#     a <- 1/q0 - 1
+#     ts <- 1:(tmax-1)
+#     1 + sum((ts^2*exp(-r*ts)) / (1+a*exp(-r*ts))^2) * (1+a*exp(-r*tmax))^2/(tmax^2)
+# }
+# 
+# nopt_prev_ana2 <- function(tmax, q0, r) {
+#     a <- 1/q0 - 1
+#     ts <- 1:(tmax-1)
+#     num <- a*exp(-r*tmax)
+#     denom <- 1 + sum((ts^2*exp(-r*ts)) / (1+a*exp(-r*ts))^2) * (1+a*exp(-r*tmax))^2/(tmax^2*exp(-r*tmax))
+#     return(num / denom)
+# }
+# 
+# polylog(1/(1/q0-1), 2)
+# map_dbl(seq(q0, 0.3, length.out=20), ~polylog(./(.-1), 2))
+# 
+# seq(q0, 0.3, length.out=20) / (seq(q0, 0.3, length.out=20)-1)
+# 
+# tibble(tmax) |> 
+#     rowwise() |> 
+#     mutate(
+#         nopt_prev=nopt_prev(tmax, q0, r),
+#         nopt_prev_ana=nopt_prev_ana2(tmax, q0, r),
+#         const=nopt_prev / nopt_prev_ana
+#     ) |> 
+#     ungroup() |> 
+#     ggplot(aes(tmax, nopt_prev_ana)) +
+#     geom_point()
+
+# is adding a given number of sequences better as another day or as spread--------
+# over the current interval?------------------------------------------------------
+
+# only add one day, where the n (spread or added) is increasing
+# choice of particular n doesn't matter for % difference, and is only used to compute
+# relative n between the wide and tall strategies
+q0 <- 1e-4
+qmax_tall <- seq(0.01, 0.99, length.out=60)
+r <- c(0.01, 0.07, 0.12, 0.18, 0.24, 0.3)
+n_wide <- 1
+
+# pct difference in error when keeping n total constant
+err_wait_comp <- expand_grid(n_wide, qmax_tall, r, q0) |> 
+    rowwise() |> 
+    mutate(
+        tmax_tall=find_tmax(qmax_tall, q0, r),
+        tmax_wide=tmax_tall+1,
+        n_tall=n_wide + n_wide/tmax_tall,
+        err_tall=qnorm(1 - 0.05/2)*sqrt(var_single_param(tmax_tall, q0, r)/n_tall),
+        err_wide=qnorm(1 - 0.05/2)*sqrt(var_single_param(tmax_wide, q0, r)/n_wide),
+        pct_diff=(err_wide-err_tall)/err_tall
+    ) |> 
+    group_by(tmax_tall, r, q0) |>
+    slice_min(qmax_tall, n=1) |>
+    ungroup()
+
+# rephrase: how many more sequences are necessary with tall strat to achieve the same error?
+n_wait_comp <- expand_grid(qmax_tall, r, q0) |> 
+    rowwise() |> 
+    mutate(
+        tmax_tall=find_tmax(qmax_tall, q0, r),
+        tmax_wide=tmax_tall+1,
+        ntot_tall=nopt_single_param(tmax_tall, q0, r)*tmax_tall,
+        ntot_wide=nopt_single_param(tmax_wide, q0, r)*tmax_wide,
+        n_diff_tall=ntot_tall-ntot_wide
+        # var_tall=var_single_param(tmax_tall, q0, r),
+        # var_wide=var_single_param(tmax_wide, q0, r),
+        # n_diff_tall=var_tall/var_wide*tmax_tall - tmax_tall - 1
+    ) |> 
+    group_by(tmax_tall, r, q0) |>
+    slice_min(qmax_tall, n=1) |>
+    ungroup()
+
+## for text: savings for an Omicron-like variant at around 10% prevalence:
+n_wait_comp |> 
+    filter(r %in% c(0.07, 0.12, 0.18)) |> 
+    filter(near(qmax_tall, 0.11, tol=0.01))
+
+p1 <- ggplot(err_wait_comp, aes(qmax_tall, pct_diff)) +
+    geom_line(aes(col=as.factor(r), group=as.factor(r)), linewidth=1.3) +
+    # geom_line(aes(col=r), filter(err_wait_comp, qmax_tall == 0.01), linewidth=1) +
+    # geom_vline(
+    #     aes(xintercept=max_info_prev), max_info, 
+    #     linetype="dashed", col="gray70", linewidth=1.01
+    # ) +
+    geom_vline(xintercept=0.006, col="white", linewidth=1) +
+    geom_vline(xintercept=0, col="gray70", linetype="dashed") +
+    scale_x_continuous(labels=scales::label_percent()) +
+    scale_y_continuous(labels=scales::label_percent()) +
+    scale_color_manual(values=pal_discrete[1:6]) +
+    labs(x="current prevalence", y="error difference", color="growth\nadvantage") +
+    theme(
+        panel.grid.major=element_line(color="gray70", linetype="dashed"), 
+        legend.position="none"
+    )
+
+p2 <- ggplot(n_wait_comp, aes(qmax_tall, n_diff_tall)) +
+    geom_line(aes(col=as.factor(r), group=as.factor(r)), linewidth=1.3) +
+    geom_vline(xintercept=0.006, col="white", linewidth=1) +
+    geom_vline(xintercept=0, col="gray70", linetype="dashed") +
+    scale_x_continuous(labels=scales::label_percent()) +
+    # scale_y_continuous(transform="log", labels=scales::label_log()) +
+    scale_color_manual(values=pal_discrete[1:6]) +
+    labs(x="current prevalence", y="addtl. total sequences", color="growth\nadvantage") +
+    coord_cartesian(ylim=c(0, 250)) +
+    theme(panel.grid.major=element_line(color="gray70", linetype="dashed"))
+
+plot_grid(p1, p2, nrow=1, rel_widths=c(0.85, 1), labels="AUTO")
+ggsave("figs/err-wait-compare-4.pdf", width=8.3, height=3.5)
+
+## alternative version with time instead of prevalence horizontal axis
+p1 <- ggplot(err_wait_comp, aes(tmax_tall, pct_diff)) +
+    geom_line(aes(col=as.factor(r), group=as.factor(r)), linewidth=1.2) +
+    geom_vline(xintercept=0.006, col="white", linewidth=1) +
+    geom_vline(xintercept=0, col="gray70", linetype="dashed") +
+    scale_y_continuous(labels=scales::label_percent()) +
+    scale_color_manual(values=pal_discrete[1:6]) +
+    labs(x="current time", y="error difference", color="growth\nadvantage") +
+    theme_half_open() +
+    theme(panel.grid.major=element_line(color="gray70", linetype="dashed"), legend.position="none")
+
+p2 <- ggplot(n_wait_comp, aes(tmax_tall, n_diff_tall)) +
+    geom_line(aes(col=as.factor(r), group=as.factor(r)), linewidth=1.2) +
+    geom_vline(xintercept=0.006, col="white", linewidth=1) +
+    geom_vline(xintercept=0, col="gray70", linetype="dashed") +
+    scale_color_manual(values=pal_discrete[1:6]) +
+    labs(x="current time", y="addtl. total sequences", color="growth\nadvantage") +
+    theme_half_open() +
+    theme(panel.grid.major=element_line(color="gray70", linetype="dashed"))
+
+plot_grid(p1, p2, nrow=1, rel_widths=c(0.85, 1), labels="AUTO")
 
 # total sequences as function of qmax while varying q0----------------------------
 
@@ -286,239 +554,3 @@ ggsave("figs/info-per-t.pdf", width=5.7, height=8)
 # plot_grid(p1, p2, nrow=1, rel_widths=c(0.4, 0.6), labels=c("A", "B"))
 # 
 # ggsave("figs/delta-method-ex.pdf", width=8, height=3.4)
-
-# Is learning about growth advantage or prevalence more difficult?----------------
-# Test the difference for a range of r and q0 settings----------------------------
-q0 <- 1e-4
-r <- seq(0.05, 0.3, length.out=100)
-qmax <- seq(0.01, 0.9999, length.out=100)
-
-nopt_diff_rq <- expand_grid(qmax, r) |> 
-    rowwise() |> 
-    mutate(
-        tmax=find_tmax(qmax, q0, r),
-        nopt_prev_per=nopt_g_single_param(tmax, q0, r, d_prev_single_param, error=qmax*0.15),
-        nopt_r=nopt_single_param(tmax, q0, r, error=r*0.15),
-        diff_tot=tmax*(nopt_prev_per-nopt_r)
-    ) |> 
-    ungroup() |> 
-    mutate(
-        diff_tot_scaled=ifelse(diff_tot >= 0, log(diff_tot, 1.5), diff_tot)
-    )
-
-ggplot(nopt_diff_rq, aes(qmax, r, fill=diff_tot_scaled)) +
-    geom_raster(interpolate=TRUE) +
-    scale_fill_gradient2(
-        low=pal_discrete[1], high=pal_discrete[6],
-        labels=~ifelse(. >= 0, floor(1.5^.), .)
-        # transform="log", breaks=scales::breaks_log(3), labels=scales::label_comma()
-    ) +
-    scale_x_continuous(expand=expansion()) +
-    scale_y_continuous(expand=expansion()) +
-    labs(
-        x="prevalence",
-        y="growth advantage",
-        fill="total\ndifference"
-    )
-
-ggsave("figs/nopt-diff-r-prev.pdf", width=4.1, height=3.2)
-
-nopt_diff_rq |> 
-    slice_min(r) |> 
-    ggplot(aes(qmax, diff_tot, col=diff_tot_scaled)) +
-    geom_line(linewidth=1.15) +
-    scale_color_gradient2(
-        low=pal_discrete[1], mid="gray90", high=pal_discrete[6],
-        labels=~ifelse(. >= 0, floor(1.5^.), .)
-        # transform="log", breaks=scales::breaks_log(3), labels=scales::label_comma()
-    ) +
-    labs(x="prevalence", y="total difference", col="total\ndifference") +
-    theme_half_open() +
-    theme(panel.grid.major=element_line(color="gray70", linetype="dashed"))
-
-ggsave("figs/nopt-diff-r-prev-2.pdf", width=4.6, height=3.5)
-
-# Sample sizes for difference prevalence and growth combinations------------------
-# TODO now likely combined with timing below, and should be cleaned / moved to main
-r <- seq(0.05, 0.2, length.out=60)
-q0 <- 1e-4
-qmax <- c(seq(0.05, 0.95, length.out=60), 0.5)
-
-nopt_prev_grid <- expand_grid(r, qmax) |> 
-    rowwise() |> 
-    mutate(
-        tmax=find_tmax(qmax, q0, r),
-        nopt_prev=nopt_g_single_param(tmax, q0, r, d_prev_single_param, error=qmax*0.15),
-    ) |> 
-    ungroup()
-
-p1 <- nopt_prev_grid |> 
-    filter(qmax != 0.5) |> 
-    ggplot(aes(qmax, r)) +
-    geom_raster(aes(fill=pmax(nopt_prev, 1/7)), interpolate=TRUE) +
-    geom_labelvline(
-        aes(xintercept=xintercept, label=label, vjust=vjust),
-        tibble(xintercept=c(0.05, 0.5, 0.95), label=c("5%", "50%", "95%"), vjust=c(1.3, 0.6, -0.1)), 
-        col="gray70", linewidth=0.85
-    ) +
-    # geom_contour(aes(z=log10(pmax(nopt_prev, 1/7))), col="gray80") +
-    scale_fill_viridis_c(
-        option="mako", transform="log", 
-        breaks=scales::breaks_log(), labels=scales::label_number(1, big.mark=",")
-    ) +
-    scale_x_continuous(expand=expansion()) +
-    scale_y_continuous(expand=expansion()) +
-    labs(
-        x="target prevalence",
-        y="growth advantage",
-        fill="sequences\nper day"
-    ) +
-    theme_half_open() +
-    theme(axis.line=element_blank())
-
-np_curves <- nopt_prev_grid |> 
-    filter(qmax %in% c(0.05, 0.5, 0.95)) |> 
-    mutate(label=str_c(100*qmax, "%"))
-
-pull(np_curves, r)
-
-p2 <- ggplot(np_curves, aes(r, nopt_prev)) +
-    # geom_labelpath(aes(label=label), linewidth=1.5, hjust=0.2, straight=TRUE) +
-    stat_smooth(
-        aes(col=after_stat(y), group=as.factor(qmax), label=label), 
-        method="loess", geom="labelpath", linewidth=1.5
-    ) +
-    scale_y_continuous(
-        transform="log", breaks=c(1, 10, 100, 1000), labels=scales::label_comma()
-    ) +
-    scale_color_viridis_c(option="mako", transform="log") +
-    labs(x="growth advantage",y="sequences per day") +
-    theme_half_open() +
-    theme(legend.position="none")
-    
-p3 <- ggplot(np_curves, aes(r, nopt_prev*tmax, group=qmax)) +
-    geom_labelpath(aes(label=label), linewidth=1.5, straight=TRUE, stat="smooth") +
-    scale_y_continuous(transform="log", breaks=scales::breaks_log()) +
-    labs(x="growth advantage", y="total sequences") +
-    theme_half_open()
-    # theme_half_open(10) +
-    # theme(plot.background=element_rect(fill="white"))
-
-p2 <- ggdraw(pmain) + draw_plot(pinset, 0.37, 0.45, 0.58, 0.52)
-
-plot_grid(p1, p2, rel_widths=c(1, 0.78), labels="AUTO")
-
-# p2 <- ggplot(nopt_prev_grid, aes(qmax, r)) +
-#     geom_raster(aes(fill=tmax*nopt_prev), interpolate=TRUE) +
-#     # geom_contour(aes(z=log(nopt_prev)), col="gray80", bins=8) +
-#     scale_fill_viridis_c(
-#         option="mako", transform="log", 
-#         breaks=scales::breaks_log(), labels=scales::label_number(1)
-#     ) +
-#     scale_x_continuous(expand=expansion()) +
-#     scale_y_continuous(expand=expansion()) +
-#     labs(
-#         x="target prevalence",
-#         y="growth advantage",
-#         fill="total\nsequences"
-#     ) +
-#     theme_half_open() +
-#     theme(axis.line=element_blank())
-
-plot_grid(p1, p2, labels="AUTO")
-ggsave("figs/nopt-prev-grid.pdf", width=7.9, height=3)
-
-# Exploring optimal sample sizes for the time until a prevalence reached----------
-
-## how many sequences to get within 15% for different times and r?
-# library(MBA)
-
-q0 <- 1e-4
-r <- seq(0.05, 0.20, length.out=200)
-qtimes <- c(seq(0.05, 0.95, length.out=100), 0.5)
-
-nopt_timing <- expand_grid(r, qtimes) |> 
-    rowwise() |> 
-    mutate(
-        time=find_tmax(qtimes, q0, r),
-        nopt_time=nopt_g_single_param(
-            tmax, q0, r,
-            \(t, q0, r) d_tmax_single_param(qtimes, t, q0, r),
-            # error=7
-            error=0.15*time
-        )
-    ) |> 
-    ungroup()
-
-# nt_surf <- mba.surf(select(nopt_timing, time, r, nopt_time), 200, 200, extend=FALSE)
-# dimnames(nt_surf$xyz.est$z) <- list(nt_surf$xyz.est$x, nt_surf$xyz.est$y)
-# 
-# nt_surf <- nt_surf$xyz.est$z |> 
-#     as_tibble(rownames="time") |> 
-#     pivot_longer(-time) |> 
-#     mutate(time=parse_number(time), r=parse_number(name), value=pmax(1/7, value))
-
-nt_path <- nopt_timing |> 
-    filter(qtimes %in% c(0.05, 0.5, 0.95)) |> 
-    mutate(label=str_c(100*qtimes, "%"))
-
-p4 <- ggplot(nopt_timing, aes(time, r)) +
-    geom_line(aes(col=nopt_time, group=r), linewidth=1.2) +
-    geom_labelpath(
-        aes(label=label), data=nt_path, 
-        col="gray70", linewidth=0.85, straight=TRUE
-    ) +
-    # geom_contour(aes(z=log10(nopt_time)), col="gray80", bins=8) +
-    scale_color_viridis_c(
-        option="mako", transform="log", 
-        breaks=scales::breaks_log(), labels=scales::label_number(1),
-        na.value="transparent"
-    ) +
-    scale_x_continuous(expand=expansion()) +
-    scale_y_continuous(expand=expansion()) +
-    labs(
-        x="target prevalence timing",
-        y="growth advantage",
-        color="sequences\nper day"
-    ) +
-    theme_half_open() +
-    theme(
-        panel.grid.major=element_line(color="gray70", linetype="dashed")
-    )
-
-nt_dom <- nopt_timing |> 
-    filter(qtimes == 0.5)
-
-p5 <- ggplot(nt_dom, aes(r, nopt_time, col=nopt_time)) +
-    geom_line(linewidth=1.5) +
-    geom_labelline(data=filter(nt_dom, r > 0.065, r < 0.08), label="Any%", linewidth=1.5, straight=TRUE) +
-    # geom_label(x=0.06, y=25, label="Any%", angle=-50) +
-    scale_color_viridis_c(option="mako", transform="log") +
-    labs(x="growth advantage", y="sequences per day") +
-    theme_half_open() +
-    theme(
-        legend.position="none",
-        # panel.grid.major=element_line(color="gray70", linetype="dashed")
-    )
-
-p6 <- ggplot(nt_dom, aes(r, nopt_time*time)) +
-    geom_labelline(label="Any%", linewidth=1.5, straight=TRUE) +
-    scale_y_continuous(transform="log", breaks=scales::breaks_log()) +
-    labs(x="growth advantage", y="total sequences") +
-    theme_half_open()
-    # theme_half_open(10) +
-    # theme(plot.background=element_rect(fill="white"))
-
-p4 <- ggdraw(pmain) + draw_plot(pinset, 0.37, 0.45, 0.58, 0.52)
-
-plot_grid(p1, p2, p3, p4, nrow=2, rel_widths=c(1, 0.78), labels="AUTO")
-
-plot_grid(
-    p1, p2, p3, p4, p5, p6, nrow=2, ncol=3, 
-    rel_widths=c(1, 0.78, 0.78, 1, 0.78, 0.78), labels="AUTO",
-    align="v", axis="l"
-)
-
-ggsave("figs/nopt-other-var-r-2.pdf", width=12, height=7)
-
-# ggsave("figs/nopt-timing.pdf", width=8.7, height=3.7)

@@ -7,9 +7,249 @@ library(sf)
 library(ggforce)
 
 source("src/growth-model.R")
-source("src/nopt-single-param.R")
+source("src/accuracy-calculator.R")
+
+theme_set(theme_half_open())
+
+pal_discrete <- c("#008080", "#70a494", "#b4c8a8", "#f6edbd", "#ebaa6aff", "#de8a5a", "#ca562cff")
 
 ma0 <- read_csv("data/tabula-7AUG25_Total sequences_bycounty_forUGA.csv")
+
+ma <- ma0 |> 
+    mutate(
+        year=parse_integer(str_extract(`MMWR Week`, "\\d{4}")),
+        epiweek=parse_integer(str_extract(`MMWR Week`, "\\d{2}$"))
+    ) |> 
+    select(year, epiweek, county=County, seq_type=`Sequence Type`, n=`Number Sequenced`) |> 
+    filter(seq_type == "Successfully sequenced")
+
+# ma_seq_success <- ma |> 
+#     group_by(county, seq_type) |> 
+#     summarize(n=sum(n), .groups="drop") |> 
+#     pivot_wider(values_from=n, names_from=seq_type) |> 
+#     transmute(
+#         county, 
+#         prop_success=`Successfully sequenced`/(`Invalid/Unsatisfactory`+`Successfully sequenced`)
+#     )
+# 
+# ma_seq_success
+# summarize(ma_seq_success, mean(prop_success), sd(prop_success))
+
+ma_state <- ma |> 
+    group_by(year, epiweek) |> 
+    reframe(n=sum(n)) |> 
+    mutate(county="All")
+
+ma <- bind_rows(ma, ma_state)
+
+# State-level sequencing activity-------------------------------------------------
+covid0 <- read_csv("data/nhsn-hospital-admissions-oct-8.csv")
+first_wk <- min(filter(ma_state, year == 2021)$epiweek)
+last_wk <- max(filter(ma_state, year == 2025)$epiweek)
+
+# TODO: convince yourself weekly rather than daily (whatever that means) q0
+# is alright to use in whatever version of this analysis you finalize
+mass_q0 <- covid0 |> 
+    select(
+        date=`Week Ending Date`,
+        location=`Geographic aggregation`,
+        cases=`Total Patients Hospitalized with COVID-19`
+    ) |> 
+    filter(
+        location == "MA", 
+        year(date) < 2025 | epiweek(date) < last_wk, 
+        year(date) > 2021 | (year(date) == 2021 & epiweek(date) > first_wk & epiweek(date) != 53)
+    ) |> 
+    transmute(year=year(date), epiweek=epiweek(date), date, cases, q0=1/cases)
+
+ma_state <- ma_state |> 
+    left_join(mass_q0)
+
+## some summary stats for text
+range(ma_state$date, na.rm=TRUE)
+
+ma_state |> 
+    filter(year %in% c(2022, 2024)) |> 
+    group_by(year) |> 
+    reframe(mean(n, na.rm=TRUE))
+
+## panel A
+r <- 0.84
+tmax_r <- 4
+tmax_q <- 6
+
+nopt_state_tmax <- ma_state |> 
+    # weeks with < N cases not considered since case pool is tiny and probably won't capture a VOC anyway
+    filter(is.finite(q0), cases > 50) |> 
+    rowwise() |> 
+    mutate(
+        nopt_r_easy=nopt_growth_adv(tmax_r, q0, r, error=0.25, level=0.2),
+        nopt_r_hard=nopt_growth_adv(tmax_r, q0, r, error=0.15, level=0.05),
+        # prevalence, for supplementary figure:
+        nopt_prev_easy=nopt_prev(tmax_q, q0, r, error=0.25, level=0.2),
+        nopt_prev_hard=nopt_prev(tmax_q, q0, r, error=0.15, level=0.05)
+    ) |> 
+    ungroup() |> 
+    complete(date=unique(mass_q0$date))
+
+ggplot(mass_q0, aes(date, cases)) +
+    geom_line()
+
+theme_panel_a <- function(pos) {
+    theme(
+        legend.position="inside",
+        legend.position.inside=pos,
+        # axis.ticks.y.right=element_blank(),
+        legend.text=element_text(size=rel(0.7)),
+        legend.spacing=unit(0.5, "mm")
+    )
+}
+
+p1 <- ma_state |> 
+    ggplot(aes(date, n)) + #convert to weekly scale
+    geom_col(aes(fill="A"), col="white", linewidth=0.01) +
+    geom_line(
+        aes(date, value, col=name), 
+        pivot_longer(nopt_state_tmax, contains("nopt_r")), 
+        linewidth=1.05
+    ) +
+    scale_y_continuous(
+        transform="log10", breaks=10^(1:4)
+        # sec.axis=dup_axis(name="required sequences per week", labels=NULL)
+    ) +
+    scale_fill_manual(values=c("gray50"), labels=c("reported sequences")) +
+    scale_color_manual(
+        values=pal_discrete[c(1, 5)],
+        labels=c("required sequences (low accuracy)", "required sequences (high accuracy)")
+    ) +
+    labs(x="week", y="sample size", col=NULL, fill=NULL) +
+    # scale_x_date(date_breaks="6 months", date_labels="%m-%y", guide=guide_axis(angle=45)) +
+    theme_panel_a(c(0.5, 0.85))
+
+# ggsave("figs/mass-state-level-2.pdf", width=7.4, height=4)
+
+## panels B and C: time until inference for growth and prevalence
+tmin_ma <- ma_state |> 
+    mutate(n_daily=n/7) |> # assume daily sequences were spread evenly over the week
+    left_join(mass_q0) |> 
+    filter(is.finite(q0), cases > 50) |> 
+    rowwise() |> 
+    # how many **days** to learn r / prev assuming this **week's** sampling activity?
+    mutate(
+        # TODO daily adjustment doesn't work like this for r
+        tmin_r_hard=tmin_growth_adv(n_daily, q0, r/7, error=0.15, level=0.05),
+        tmin_prev_hard=tmin_prev(n_daily, q0, r/7, error=0.15, level=0.05),
+        tmin_r_easy=tmin_growth_adv(n_daily, q0, r/7, error=0.25, level=0.2),
+        tmin_prev_easy=tmin_prev(n_daily, q0, r/7, error=0.25, level=0.2),
+        # for completeness, dominance time:
+        tmin_dom_hard=tmin_dom_time(n_daily, q0, r/7, error=0.15, level=0.05)
+    ) |> 
+    ungroup()
+
+## for text: of those not X, Y
+tmin_ma |> 
+    pivot_longer(contains("tmin")) |> 
+    mutate(value=ifelse(is.na(value), Inf, value)) |> 
+    # filter(is.na(value)) |> 
+    group_by(name) |> 
+    reframe(
+        median=median(value),
+        q25=quantile(value, 0.25),
+        q75=quantile(value, 0.75)
+    )
+
+xmax <- max(tmin_ma$tmin_r_hard, tmin_ma$tmin_prev_hard, na.rm=TRUE)
+# xbreaks <- c(seq(0, xmax, length.out=15), xmax+1)
+xbreaks <- seq(0, xmax+8, length.out=20)
+
+p2 <- tmin_ma |> 
+    pivot_longer(contains("tmin") & contains("_r_")) |> 
+    mutate(value=ifelse(is.na(value), xmax+8, value)) |> 
+    ggplot(aes(value)) +
+    geom_histogram(
+        aes(fill=name), 
+        position=position_dodge2(preserve="single"), breaks=xbreaks
+    ) +
+    scale_fill_manual(
+        values=pal_discrete[c(1, 5)],
+        labels=c("low accuracy", "high accuracy")
+    ) +
+    scale_x_continuous(
+        breaks=c(0, 20, 40, 60, mean(xbreaks[19:20])),
+        labels=c(0, 20, 40, 60, Inf),
+        limits=c(0, xmax+8)
+    ) +
+    labs(x="days needed", fill=NULL, title="growth advantage") +
+    theme(
+        # panel.grid.major=element_line(color="gray70", linetype="dashed"),
+        legend.position="inside",
+        legend.position.inside=c(0.57, 0.85),
+        legend.text=element_text(size=rel(0.67)),
+        title=element_text(size=rel(0.9))
+    )
+
+p3 <- tmin_ma |> 
+    pivot_longer(contains("tmin") & contains("prev")) |> 
+    mutate(value=ifelse(is.na(value), xmax+8, value)) |> 
+    ggplot(aes(value)) +
+    geom_histogram(
+        aes(fill=name), 
+        position=position_dodge2(preserve="single"), breaks=xbreaks
+    ) +    
+    scale_fill_manual(
+        values=pal_discrete[c(6, 7)],
+        labels=c("low accuracy", "high accuracy")
+    ) +
+    scale_x_continuous(
+        breaks=c(0, 20, 40, 60, mean(xbreaks[19:20])),
+        labels=c(0, 20, 40, 60, Inf),
+        limits=c(0, xmax+8)
+    ) +
+    labs(x="days needed", fill=NULL, title="prevalence") +
+    theme(
+        # panel.grid.major=element_line(color="gray70", linetype="dashed"),
+        legend.position="inside",
+        legend.position.inside=c(0.8, 0.85),
+        legend.text=element_text(size=rel(0.67)),
+        title=element_text(size=rel(0.9))
+    )
+
+# TODO (3/6): not fully happy with current layout, but not urgent
+plot_grid(
+    plot_grid(p1, NULL, nrow=1, rel_widths=c(1, 0.1)),
+    plot_grid(p2, p3, NULL, nrow=1, labels=c("B", "C", ""), rel_widths=c(1, 1, 0.3)), 
+    nrow=2, labels=c("A", ""), rel_heights=c(1, 0.9)
+)
+ggsave("figs/ma-state-a-new-fig-2.pdf", width=5.8, height=5.9)
+
+## supplemental figure: panel A but with prevalence
+## TODO: make clear this is with a different tmax than with r (caption, etc.)
+ma_state |> 
+    left_join(mass_q0) |> 
+    ggplot(aes(date, n)) + #convert to weekly scale
+    geom_col(aes(fill="A"), col="white", linewidth=0.01) +
+    geom_line(
+        aes(date, value, col=name), 
+        pivot_longer(nopt_state_tmax, contains("nopt_prev")), 
+        linewidth=1.05
+    ) +
+    scale_y_continuous(
+        transform="log10", breaks=10^(1:4)
+        # sec.axis=dup_axis(name="required sequences per week", labels=NULL)
+    ) +
+    scale_fill_manual(values=c("gray50"), labels=c("reported sequences")) +
+    scale_color_manual(
+        values=pal_discrete[c(6, 7)],
+        labels=c("required sequences (low accuracy)", "required sequences (high accuracy)")
+    ) +
+    labs(x="week", y="sample size", col=NULL, fill=NULL) +
+    theme_panel_a(c(0.5, 0.85))
+
+ggsave("figs/mass-state-prev-tmax=6.pdf", width=5.9, height=4)
+
+# How long after it reached 1% prevalence would it have taken a county----------
+# to detect an Omicron-like variant at different points?--------------------------
+# How about to be able to track prevalence?---------------------------------------
 ma_counties <- usmap::us_map(regions=c("counties"), include=c("MA")) |> 
     st_transform("WGS84")
 
@@ -30,146 +270,16 @@ ma_counties <- tibble(
     st_as_sf() |> 
     bind_rows(filter(ma_counties, !county %in% small_counties))
 
-ma <- ma0 |> 
-    mutate(
-        year=parse_integer(str_extract(`MMWR Week`, "\\d{4}")),
-        epiweek=parse_integer(str_extract(`MMWR Week`, "\\d{2}$"))
-    ) |> 
-    select(year, epiweek, county=County, seq_type=`Sequence Type`, n=`Number Sequenced`)
-
-ma_seq_success <- ma |> 
-    group_by(county, seq_type) |> 
-    summarize(n=sum(n), .groups="drop") |> 
-    pivot_wider(values_from=n, names_from=seq_type) |> 
-    transmute(
-        county, 
-        prop_success=`Successfully sequenced`/(`Invalid/Unsatisfactory`+`Successfully sequenced`)
-    )
-
-ma_seq_success
-summarize(ma_seq_success, mean(prop_success), sd(prop_success))
-
 ma_avg_dec21 <- ma |> 
-    filter(seq_type == "Successfully sequenced") |> 
     filter(year == 2021, epiweek >= epiweek("2021-12-01")) |> 
     group_by(county) |> 
     summarize(n_daily=mean(n, na.rm=TRUE)/7)
 
 ma_avg_25 <- ma |> 
-    filter(seq_type == "Successfully sequenced") |> 
     filter(year == 2025, epiweek >= epiweek("2025-01-01"), epiweek < epiweek("2025-07-01")) |> 
     group_by(county) |> 
     summarize(n_daily=mean(n, na.rm=TRUE)/7)
 
-# State-level sequencing activity-------------------------------------------------
-ma_state <- ma |> 
-    filter(seq_type == "Successfully sequenced") |> 
-    group_by(year, epiweek) |> 
-    reframe(n=sum(n))
-
-covid0 <- read_csv("data/nhsn-hospital-admissions-oct-8.csv")
-first_wk <- min(filter(ma_state, year == 2021)$epiweek)
-last_wk <- max(filter(ma_state, year == 2025)$epiweek)
-
-mass_q0 <- covid0 |> 
-    select(
-        date=`Week Ending Date`,
-        location=`Geographic aggregation`,
-        cases=`Total Patients Hospitalized with COVID-19`
-    ) |> 
-    filter(
-        location == "MA", 
-        year(date) < 2025 | epiweek(date) < last_wk, 
-        year(date) > 2021 | (year(date) == 2021 & epiweek(date) > first_wk & epiweek(date) != 53)
-    ) |> 
-    transmute(year=year(date), epiweek=epiweek(date), date, cases, q0=1/cases)
-
-# start with a daily growth rate, compute nopt at the start of each week, then 
-# convert back to weekly samples
-r <- 0.84
-tmax <- 4 # let's just use tmax since qmax leads to jumps when gaining a week
-
-nopt_state_r <- mass_q0 |> 
-    filter(is.finite(q0), q0 < 0.05) |> # weeks with <20 reported cases removed
-    rowwise() |> 
-    mutate(
-        # tmax_daily=max(find_tmax(qmax, q0, r), tmax_min),
-        tmax_daily=tmax*7,
-        nopt_easy=nopt_single_param(tmax, q0, r, error=r*0.25, level=0.2),
-        nopt_hard=nopt_single_param(tmax, q0, r, error=r*0.15)
-    ) |> 
-    ungroup() |> 
-    complete(date=unique(mass_q0$date)) |> 
-    pivot_longer(contains("nopt"))
-
-ggplot(mass_q0, aes(date, cases)) +
-    geom_line()
-
-ma_state |> 
-    left_join(mass_q0) |> 
-    ggplot(aes(date, n)) + #convert to weekly scale
-    geom_col(aes(fill="A"), col="white", linewidth=0.05) +
-    geom_line(aes(date, value, col=name), nopt_state_r, linewidth=1.05) +
-    scale_y_continuous(
-        transform="log10", breaks=10^(1:4)
-        # sec.axis=dup_axis(name="required sequences per week", labels=NULL)
-    ) +
-    scale_fill_manual(values=c("gray50"), labels=c("reported sequences")) +
-    scale_color_manual(
-        values=pal_discrete[c(1, 6)],
-        labels=c("required sequences (low accuracy)", "required sequences (high accuracy)")
-    ) +
-    # scale_x_date(date_breaks="6 months", date_labels="%m-%y", guide=guide_axis(angle=45)) +
-    labs(x="week", y="sample size", col=NULL, fill=NULL) +
-    theme_half_open() +
-    theme(
-        # legend.position="inside",
-        # legend.position.inside=c(0.4, 0.85), 
-        # axis.ticks.y.right=element_blank(),
-        legend.text=element_text(size=rel(0.7)),
-        legend.spacing=unit(0.5, "mm")
-    )
-
-ggsave("figs/mass-state-level-2.pdf", width=7.4, height=4)
-
-
-# TODO: don't really love this. Let's try prevalence in the next figure and do something
-# more positive / high level with this panel
-nopt_state_prev <- mass_q0 |> 
-    filter(is.finite(q0), q0 < 0.05) |> # weeks with <20 reported cases removed
-    rowwise() |> 
-    mutate(
-        tmax_daily=max(find_tmax(qmax, q0, r), tmax_min),
-        nopt_easy_prev=nopt_g_single_param(
-            tmax_daily, q0, r, d_prev_single_param, error=qmax*0.3, level=0.2
-        )*7,
-        nopt_hard_prev=nopt_g_single_param(tmax_daily, q0, r, d_prev_single_param, error=qmax*0.15)*7
-    ) |> 
-    ungroup() |> 
-    complete(date=unique(mass_q0$date)) |> 
-    pivot_longer(contains("nopt"))
-
-slice_max(nopt_state_prev, value)
-
-ma_state |> 
-    left_join(mass_q0) |> 
-    ggplot(aes(date, n)) + #convert to weekly scale
-    geom_col(aes(fill="A"), col="white", linewidth=0.1) +
-    geom_line(aes(date, value, col=name), nopt_state_prev, linewidth=1.05) +
-    scale_y_continuous(transform="log10", breaks=10^(1:4)) +
-    scale_fill_manual(values=c("gray50"), labels=c("reported sequences")) +
-    scale_color_manual(
-        values=pal_discrete[c(1, 6)],
-        labels=c("required sequences (low accuracy)", "required sequences (high accuracy)")
-    ) +
-    # scale_x_date(date_breaks="6 months", date_labels="%m-%y", guide=guide_axis(angle=45)) +
-    labs(x="week", y="reported sequences", col=NULL, fill=NULL) +
-    theme_half_open() +
-    theme(legend.position="none", axis.ticks.y.right=element_blank())
-
-# How long after it reached 1% prevalence would it have taken a county----------
-# to detect an Omicron-like variant at different points?--------------------------
-# How about to be able to track prevalence?---------------------------------------
 q0 <- 1e-2
 r <- 0.12
 
@@ -216,7 +326,7 @@ p1 <- curve |>
     ) +
     annotate(
         "label", 61, 0.6,
-        label="unable to\ndetect", col="gray50", label.size=NA
+        label="unable to\ndetect", col="gray50", size=NA
     ) +
     scale_color_gradientn(colors=pal_discrete) +
     scale_y_continuous(labels=scales::label_percent()) +
@@ -234,7 +344,7 @@ p1 <- curve |>
     )
 
 p2 <- ma_counties |> 
-    left_join(ma_tmin) |> 
+    left_join(filter(ma_tmin, county != "All")) |> 
     pivot_longer(contains("tmin"), names_to="target", values_to="tmin") |> 
     mutate(target=fct_inorder(factor(target, labels=c("prevalence", "growth advantage")))) |> 
     ggplot() +

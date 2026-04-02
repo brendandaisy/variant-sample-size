@@ -19,13 +19,22 @@ source("src/nopt-single-param.R")
 # crit <- qnorm(0.025, 0, sd)
 # pnorm(crit, r[2]-r[1], sd) # yay!
 
-# nopt_power_right <- function(tmax, q0, r, power=0.8, level=0.05) {
+nopt_power <- function(tmax, q0, r, power=0.8, level=0.05) {
+    s2 <- var_single_param(tmax, q0, r)
+    Z1 <- qnorm(1-level) # notice one sided this time
+    Z2 <- qnorm(power)
+    s2 / r^2 * (Z1 + Z2)^2
+}
+
+# nopt_power_left <- function(tmax, q0, r, power=0.8, level=0.05) {
+#     if (r > 0)
+#         warn("use right-sided test for r > 0")
 #     s2 <- var_single_param(tmax, q0, r)
-#     Z1 <- qnorm(1-level) # notice one sided this time
+#     Z1 <- qnorm(level)
 #     Z2 <- qnorm(power)
 #     s2 / r^2 * (Z1 + Z2)^2
 # }
-# TODO: use me!
+
 wald_stat <- function(tmax, q0, r, M) {
     vc <- diag(map2_dbl(q0, r, ~var_single_param(tmax, .x, .y)))
     C <- cbind(rep(-1, M-1), diag(1, M-1))
