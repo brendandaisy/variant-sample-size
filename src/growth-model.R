@@ -1,22 +1,15 @@
-library(tidyverse)
+
 
 growth_model <- function(tmax, q0, r) {
     a <- 1/q0 - 1
     1 / (1 + a*exp(-r * 0:tmax))
 }
 
-# library(microbenchmark)
-# microbenchmark(
-#     gm_old=growth_model(30, 5, 1e-4, 0.1),
-#     gm_new=growth_model2(30, 5, 1e-4, 0.1)
-# )
-
 final_prevalence <- function(tmax, q0, r) {
     a <- 1/q0 - 1
     1 / (1 + a*exp(-r * tmax))
 }
 
-# TODO: you changed to floor - decide wether that's what you like
 find_tmax <- function(qmax, q0, r, round=TRUE) {
     a <- 1/q0 - 1
     ret <- -log((1-qmax)/(a*qmax)) / r
@@ -56,7 +49,27 @@ d_prevtime_dr <- function(q, t, q0, r) {
     -log(-(q - 1)/(a*q))/r^2
 }
 
-### old stuff:
+# compute variance of growth, prevalence, dominance time, or generic--------------
+# things of interest--------------------------------------------------------------
+var_growth_adv <- function(tmax, q0, r) {
+    a <- 1/q0 - 1
+    ts <- 0:tmax
+    Ir <- sum(ts^2 * (a*exp(-r*ts)) / (1 + a*exp(-r*ts))^2)
+    return(1 / Ir)
+}
+
+var_generic <- function(tmax_obs, q0, r, dgdr, t_est, b=1, tau=0) {
+    vr <- var_growth_adv(tmax_obs-tau, (b*q0) / ((b-1)*q0 + 1), r)
+    vr * dgdr(t_est, q0, r)^2
+}
+
+var_prev <- function(tmax_obs, q0, r, t_est=tmax_obs, b=1, tau=0) 
+    var_generic(tmax_obs, q0, r, dprev_dr, t_est, b, tau)
+
+var_dom_time <- function(tmax_obs, q0, r, b=1, tau=0) 
+    var_generic(tmax_obs, q0, r, ddom_dr, NULL, b, tau) # dom time doesn't depend on t_est
+
+# old stuff-----------------------------------------------------------------------
 # TODO add bias?
 info_per_t <- function(t, q0, r) {
     a <- 1/q0 - 1

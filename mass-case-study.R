@@ -158,69 +158,91 @@ tmin_ma |>
         q75=quantile(value, 0.75)
     )
 
+## for text: TODO
+tmin_ma |> 
+    filter(n >= 10, n <= 30) |> 
+    select(tmin_r_easy, tmin_prev_easy) |> 
+    summary()
+
 xmax <- max(tmin_ma$tmin_r_hard, tmin_ma$tmin_prev_hard, na.rm=TRUE)
 # xbreaks <- c(seq(0, xmax, length.out=15), xmax+1)
-xbreaks <- seq(0, xmax+8, length.out=20)
 
 p2 <- tmin_ma |> 
     pivot_longer(contains("tmin") & contains("_r_")) |> 
-    mutate(value=ifelse(is.na(value), xmax+8, value)) |> 
+    mutate(value=ifelse(is.na(value), 75, value)) |> 
     ggplot(aes(value)) +
-    geom_histogram(
-        aes(fill=name), 
-        position=position_dodge2(preserve="single"), breaks=xbreaks
-    ) +
+    geom_point(aes(y=n, fill=name), shape=21, col="white", stroke=0.15, size=2.2) +
     scale_fill_manual(
         values=pal_discrete[c(1, 5)],
         labels=c("low accuracy", "high accuracy")
     ) +
+    scale_y_log10() +
+    annotate("label", 69, 0, label="//", border.color="white", label.r=unit(0, "mm")) +
+    labs(x="days needed", y="sample size", fill=NULL, title="growth advantage") +
+    # geom_histogram(
+    #     aes(fill=name), 
+    #     position=position_dodge2(preserve="single"), breaks=xbreaks
+    # ) +
+    # scale_fill_manual(
+    #     values=pal_discrete[c(1, 5)],
+    #     labels=c("low accuracy", "high accuracy")
+    # ) +
     scale_x_continuous(
-        breaks=c(0, 20, 40, 60, mean(xbreaks[19:20])),
+        breaks=c(0, 20, 40, 60, 75),
         labels=c(0, 20, 40, 60, Inf),
-        limits=c(0, xmax+8)
+        limits=c(0, 75)
     ) +
-    labs(x="days needed", fill=NULL, title="growth advantage") +
+    # labs(x="days needed", fill=NULL, title="growth advantage") +
+    coord_cartesian(clip="off") +
     theme(
         # panel.grid.major=element_line(color="gray70", linetype="dashed"),
         legend.position="inside",
-        legend.position.inside=c(0.57, 0.85),
-        legend.text=element_text(size=rel(0.67)),
+        legend.position.inside=c(0.55, 0.85),
+        legend.text=element_text(size=rel(0.7), margin=margin(l=-3, unit="pt")),
         title=element_text(size=rel(0.9))
     )
 
 p3 <- tmin_ma |> 
     pivot_longer(contains("tmin") & contains("prev")) |> 
-    mutate(value=ifelse(is.na(value), xmax+8, value)) |> 
+    mutate(value=ifelse(is.na(value), 75, value)) |> 
     ggplot(aes(value)) +
-    geom_histogram(
-        aes(fill=name), 
-        position=position_dodge2(preserve="single"), breaks=xbreaks
-    ) +    
+    geom_point(aes(y=n, fill=name), shape=21, col="white", stroke=0.15, size=2.2) +
     scale_fill_manual(
         values=pal_discrete[c(6, 7)],
         labels=c("low accuracy", "high accuracy")
     ) +
+    scale_y_log10() +
+    annotate("label", 69, 0, label="//", border.color="white", label.r=unit(0, "mm")) +
+    labs(x="days needed", y="sample size", fill=NULL, title="prevalence") +
+    # geom_histogram(
+    #     aes(fill=name), 
+    #     position=position_dodge2(preserve="single"), breaks=xbreaks
+    # ) +    
+    # scale_fill_manual(
+    #     values=pal_discrete[c(6, 7)],
+    #     labels=c("low accuracy", "high accuracy")
+    # ) +
     scale_x_continuous(
-        breaks=c(0, 20, 40, 60, mean(xbreaks[19:20])),
+        breaks=c(0, 20, 40, 60, 75),
         labels=c(0, 20, 40, 60, Inf),
-        limits=c(0, xmax+8)
+        limits=c(0, 75)
     ) +
-    labs(x="days needed", fill=NULL, title="prevalence") +
+    # labs(x="days needed", fill=NULL, title="prevalence") +
+    coord_cartesian(clip="off") +
     theme(
         # panel.grid.major=element_line(color="gray70", linetype="dashed"),
         legend.position="inside",
-        legend.position.inside=c(0.8, 0.85),
-        legend.text=element_text(size=rel(0.67)),
+        legend.position.inside=c(0.73, 0.85),
+        legend.text=element_text(size=rel(0.7), margin=margin(l=-3, unit="pt")),
         title=element_text(size=rel(0.9))
     )
 
-# TODO (3/6): not fully happy with current layout, but not urgent
 plot_grid(
     plot_grid(p1, NULL, nrow=1, rel_widths=c(1, 0.1)),
-    plot_grid(p2, p3, NULL, nrow=1, labels=c("B", "C", ""), rel_widths=c(1, 1, 0.3)), 
+    plot_grid(p2, p3, NULL, nrow=1, labels=c("B", "C", ""), rel_widths=c(1, 1, 0.2)), 
     nrow=2, labels=c("A", ""), rel_heights=c(1, 0.9)
 )
-ggsave("figs/ma-state-a-new-fig-2.pdf", width=5.8, height=5.9)
+ggsave("figs/ma-state-main-fig-2.pdf", width=6.9, height=5.9)
 
 ## supplemental figure: panel A but with prevalence
 ## TODO: make clear this is with a different tmax than with r (caption, etc.)

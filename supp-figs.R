@@ -116,6 +116,88 @@ ggsave("figs/error-vs-n.pdf", width=2.5, height=2.4)
 
 ggsave("figs/error-asymp-vs-mc-2.pdf", width=5, height=3.5)
 
+
+# The importance of waiting-------------------------------------------------------
+# is adding a given number of sequences better as another day or as spread--------
+# over the current interval?------------------------------------------------------
+
+# only add one day, where the n (spread or added) is increasing
+# choice of particular n doesn't matter for % difference, and is only used to compute
+# relative n between the wide and tall strategies
+q0 <- 1e-4
+qmax_tall <- seq(0.01, 0.99, length.out=60)
+r <- c(0.01, 0.07, 0.12, 0.18, 0.24, 0.3)
+n_wide <- 1
+
+# pct difference in error when keeping n total constant
+err_wait_comp <- expand_grid(n_wide, qmax_tall, r, q0) |> 
+    rowwise() |> 
+    mutate(
+        tmax_tall=find_tmax(qmax_tall, q0, r),
+        tmax_wide=tmax_tall+1,
+        n_tall=n_wide + n_wide/tmax_tall,
+        err_tall=qnorm(1 - 0.05/2)*sqrt(var_single_param(tmax_tall, q0, r)/n_tall),
+        err_wide=qnorm(1 - 0.05/2)*sqrt(var_single_param(tmax_wide, q0, r)/n_wide),
+        pct_diff=(err_wide-err_tall)/err_tall
+    ) |> 
+    group_by(tmax_tall, r, q0) |>
+    slice_min(qmax_tall, n=1) |>
+    ungroup()
+
+# rephrase: how many more sequences are necessary with tall strat to achieve the same error?
+n_wait_comp <- expand_grid(qmax_tall, r, q0) |> 
+    rowwise() |> 
+    mutate(
+        tmax_tall=find_tmax(qmax_tall, q0, r),
+        tmax_wide=tmax_tall+1,
+        ntot_tall=nopt_single_param(tmax_tall, q0, r)*tmax_tall,
+        ntot_wide=nopt_single_param(tmax_wide, q0, r)*tmax_wide,
+        n_diff_tall=ntot_tall-ntot_wide
+        # var_tall=var_single_param(tmax_tall, q0, r),
+        # var_wide=var_single_param(tmax_wide, q0, r),
+        # n_diff_tall=var_tall/var_wide*tmax_tall - tmax_tall - 1
+    ) |> 
+    group_by(tmax_tall, r, q0) |>
+    slice_min(qmax_tall, n=1) |>
+    ungroup()
+
+## for text: savings for an Omicron-like variant at around 10% prevalence:
+n_wait_comp |> 
+    filter(r %in% c(0.07, 0.12, 0.18)) |> 
+    filter(near(qmax_tall, 0.11, tol=0.01))
+
+p1 <- ggplot(err_wait_comp, aes(qmax_tall, pct_diff)) +
+    geom_line(aes(col=as.factor(r), group=as.factor(r)), linewidth=1.3) +
+    # geom_line(aes(col=r), filter(err_wait_comp, qmax_tall == 0.01), linewidth=1) +
+    # geom_vline(
+    #     aes(xintercept=max_info_prev), max_info, 
+    #     linetype="dashed", col="gray70", linewidth=1.01
+    # ) +
+    geom_vline(xintercept=0.006, col="white", linewidth=1) +
+    geom_vline(xintercept=0, col="gray70", linetype="dashed") +
+    scale_x_continuous(labels=scales::label_percent(), breaks=c(0.01, 0.25, 0.5, 0.75, 0.99)) +
+    scale_y_continuous(labels=scales::label_percent()) +
+    scale_color_manual(values=pal_discrete[1:6]) +
+    labs(x="current prevalence", y="error difference", color="growth\nadvantage") +
+    theme(
+        panel.grid.major=element_line(color="gray70", linetype="dashed"), 
+        legend.position="none"
+    )
+
+p2 <- ggplot(n_wait_comp, aes(qmax_tall, n_diff_tall)) +
+    geom_line(aes(col=as.factor(r), group=as.factor(r)), linewidth=1.3) +
+    geom_vline(xintercept=0.006, col="white", linewidth=1) +
+    geom_vline(xintercept=0, col="gray70", linetype="dashed") +
+    scale_x_continuous(labels=scales::label_percent(), breaks=c(0.01, 0.25, 0.5, 0.75, 0.99)) +
+    # scale_y_continuous(transform="log", labels=scales::label_log()) +
+    scale_color_manual(values=pal_discrete[1:6]) +
+    labs(x="current prevalence", y="addtl. total sequences", color="growth\nadvantage") +
+    coord_cartesian(ylim=c(0, 250)) +
+    theme(panel.grid.major=element_line(color="gray70", linetype="dashed"))
+
+plot_grid(p1, p2, nrow=1, rel_widths=c(0.85, 1), labels="AUTO")
+ggsave("figs/err-wait-compare-4.pdf", width=8.3, height=3.5)
+
 # Appendix B.1: total sequences by prevalence are similar for different r---------
 library(pracma)
 library(glue)
@@ -281,108 +363,6 @@ ggsave("figs/ntot-ana-supp-fig.pdf", width=10, height=3.9)
 #     ggplot(aes(tmax, nopt_prev_ana)) +
 #     geom_point()
 
-# is adding a given number of sequences better as another day or as spread--------
-# over the current interval?------------------------------------------------------
-
-# only add one day, where the n (spread or added) is increasing
-# choice of particular n doesn't matter for % difference, and is only used to compute
-# relative n between the wide and tall strategies
-q0 <- 1e-4
-qmax_tall <- seq(0.01, 0.99, length.out=60)
-r <- c(0.01, 0.07, 0.12, 0.18, 0.24, 0.3)
-n_wide <- 1
-
-# pct difference in error when keeping n total constant
-err_wait_comp <- expand_grid(n_wide, qmax_tall, r, q0) |> 
-    rowwise() |> 
-    mutate(
-        tmax_tall=find_tmax(qmax_tall, q0, r),
-        tmax_wide=tmax_tall+1,
-        n_tall=n_wide + n_wide/tmax_tall,
-        err_tall=qnorm(1 - 0.05/2)*sqrt(var_single_param(tmax_tall, q0, r)/n_tall),
-        err_wide=qnorm(1 - 0.05/2)*sqrt(var_single_param(tmax_wide, q0, r)/n_wide),
-        pct_diff=(err_wide-err_tall)/err_tall
-    ) |> 
-    group_by(tmax_tall, r, q0) |>
-    slice_min(qmax_tall, n=1) |>
-    ungroup()
-
-# rephrase: how many more sequences are necessary with tall strat to achieve the same error?
-n_wait_comp <- expand_grid(qmax_tall, r, q0) |> 
-    rowwise() |> 
-    mutate(
-        tmax_tall=find_tmax(qmax_tall, q0, r),
-        tmax_wide=tmax_tall+1,
-        ntot_tall=nopt_single_param(tmax_tall, q0, r)*tmax_tall,
-        ntot_wide=nopt_single_param(tmax_wide, q0, r)*tmax_wide,
-        n_diff_tall=ntot_tall-ntot_wide
-        # var_tall=var_single_param(tmax_tall, q0, r),
-        # var_wide=var_single_param(tmax_wide, q0, r),
-        # n_diff_tall=var_tall/var_wide*tmax_tall - tmax_tall - 1
-    ) |> 
-    group_by(tmax_tall, r, q0) |>
-    slice_min(qmax_tall, n=1) |>
-    ungroup()
-
-## for text: savings for an Omicron-like variant at around 10% prevalence:
-n_wait_comp |> 
-    filter(r %in% c(0.07, 0.12, 0.18)) |> 
-    filter(near(qmax_tall, 0.11, tol=0.01))
-
-p1 <- ggplot(err_wait_comp, aes(qmax_tall, pct_diff)) +
-    geom_line(aes(col=as.factor(r), group=as.factor(r)), linewidth=1.3) +
-    # geom_line(aes(col=r), filter(err_wait_comp, qmax_tall == 0.01), linewidth=1) +
-    # geom_vline(
-    #     aes(xintercept=max_info_prev), max_info, 
-    #     linetype="dashed", col="gray70", linewidth=1.01
-    # ) +
-    geom_vline(xintercept=0.006, col="white", linewidth=1) +
-    geom_vline(xintercept=0, col="gray70", linetype="dashed") +
-    scale_x_continuous(labels=scales::label_percent()) +
-    scale_y_continuous(labels=scales::label_percent()) +
-    scale_color_manual(values=pal_discrete[1:6]) +
-    labs(x="current prevalence", y="error difference", color="growth\nadvantage") +
-    theme(
-        panel.grid.major=element_line(color="gray70", linetype="dashed"), 
-        legend.position="none"
-    )
-
-p2 <- ggplot(n_wait_comp, aes(qmax_tall, n_diff_tall)) +
-    geom_line(aes(col=as.factor(r), group=as.factor(r)), linewidth=1.3) +
-    geom_vline(xintercept=0.006, col="white", linewidth=1) +
-    geom_vline(xintercept=0, col="gray70", linetype="dashed") +
-    scale_x_continuous(labels=scales::label_percent()) +
-    # scale_y_continuous(transform="log", labels=scales::label_log()) +
-    scale_color_manual(values=pal_discrete[1:6]) +
-    labs(x="current prevalence", y="addtl. total sequences", color="growth\nadvantage") +
-    coord_cartesian(ylim=c(0, 250)) +
-    theme(panel.grid.major=element_line(color="gray70", linetype="dashed"))
-
-plot_grid(p1, p2, nrow=1, rel_widths=c(0.85, 1), labels="AUTO")
-ggsave("figs/err-wait-compare-4.pdf", width=8.3, height=3.5)
-
-## alternative version with time instead of prevalence horizontal axis
-p1 <- ggplot(err_wait_comp, aes(tmax_tall, pct_diff)) +
-    geom_line(aes(col=as.factor(r), group=as.factor(r)), linewidth=1.2) +
-    geom_vline(xintercept=0.006, col="white", linewidth=1) +
-    geom_vline(xintercept=0, col="gray70", linetype="dashed") +
-    scale_y_continuous(labels=scales::label_percent()) +
-    scale_color_manual(values=pal_discrete[1:6]) +
-    labs(x="current time", y="error difference", color="growth\nadvantage") +
-    theme_half_open() +
-    theme(panel.grid.major=element_line(color="gray70", linetype="dashed"), legend.position="none")
-
-p2 <- ggplot(n_wait_comp, aes(tmax_tall, n_diff_tall)) +
-    geom_line(aes(col=as.factor(r), group=as.factor(r)), linewidth=1.2) +
-    geom_vline(xintercept=0.006, col="white", linewidth=1) +
-    geom_vline(xintercept=0, col="gray70", linetype="dashed") +
-    scale_color_manual(values=pal_discrete[1:6]) +
-    labs(x="current time", y="addtl. total sequences", color="growth\nadvantage") +
-    theme_half_open() +
-    theme(panel.grid.major=element_line(color="gray70", linetype="dashed"))
-
-plot_grid(p1, p2, nrow=1, rel_widths=c(0.85, 1), labels="AUTO")
-
 # total sequences as function of qmax while varying q0----------------------------
 
 q0 <- 10^(-6:-3)
@@ -506,51 +486,57 @@ ggsave("figs/info-per-t.pdf", width=5.7, height=8)
 
 
 #  Prevalence uncertainty and sample size for increasing t------------------------
-# r <- 0.12 # daily sequencing for this example (cleaner curve)
-# q0 <- 5e-3
-# tmax <- find_tmax(0.99, q0, r)
-# n <- 6
-# 
-# var_prev_t <- tibble(t=1:tmax, q=growth_model(tmax, q0, r)[-1]) |>
-#     rowwise() |>
-#     mutate(
-#         vr=var_single_param(t, q0, r)/n,
-#         vprev=vr * d_prev_single_param(t, q0, r)^2,
-#         ymin=qnorm(0.025, q, sqrt(vprev)), 
-#         ymax=qnorm(0.975, q, sqrt(vprev)),
-#         dprev=d_prev_single_param(t, q0, r)
-#     ) |> 
-#     ungroup()
-# 
-# p1 <- ggplot(var_prev_t) +
-#     stat_function(
-#         fun=\(x) dnorm(x, r, sqrt(var_single_param(30, q0, r)/n)), 
-#         col=pal_discrete[1], linewidth=1.2
-#         # geom="area", fill=pal_discrete[1]
-#     ) +
-#     stat_function(
-#         fun=\(x) dnorm(x, r, sqrt(var_single_param(55, q0, r)/n)), 
-#         col=pal_discrete[6], linewidth=1.2
-#         # geom="area", fill=pal_discrete[1]
-#     ) +
-#     xlim(r+c(-0.04, 0.04)) +
-#     labs(x="growth advantage", y="density") +
-#     theme_half_open()
-# 
-# mdprev <- max(var_prev_t$dprev)
-# 
-# p2 <- ggplot(var_prev_t, aes(t)) +
-#     geom_vline(xintercept=30, linetype="dashed", linewidth=1.2, col=pal_discrete[1]) +
-#     geom_vline(xintercept=55, linetype="dashed", linewidth=1.2, col=pal_discrete[6]) +
-#     geom_line(aes(y=dprev/mdprev), col="gray50", linewidth=1.1, linetype="dotted") +
-#     geom_ribbon(aes(ymin=ymin, ymax=ymax), fill=pal_discrete[3], col=NA, alpha=0.65) +
-#     geom_line(aes(y=q), col=pal_discrete[3], linewidth=1.2) +
-#     scale_y_continuous(sec.axis=sec_axis(transform=~.*mdprev, name="derivative")) +
-#     # scale_x_continuous(breaks=c(0, 5, 10)) +
-#     labs(x="days", y="prevalence") +
-#     coord_cartesian(ylim=c(0, 1)) +
-#     theme_half_open()
-# 
-# plot_grid(p1, p2, nrow=1, rel_widths=c(0.4, 0.6), labels=c("A", "B"))
-# 
-# ggsave("figs/delta-method-ex.pdf", width=8, height=3.4)
+r <- 0.12 # daily sequencing for this example (cleaner curve)
+q0 <- 5e-3
+tmax <- find_tmax(0.99, q0, r)
+n <- 6
+
+var_prev_t <- tibble(t=1:tmax, q=growth_model(tmax, q0, r)[-1]) |>
+    rowwise() |>
+    mutate(
+        vr=var_single_param(t, q0, r)/n,
+        vprev=vr * d_prev_single_param(t, q0, r)^2,
+        ymin=qnorm(0.025, q, sqrt(vprev)),
+        ymax=qnorm(0.975, q, sqrt(vprev)),
+        ymin_classic=qnorm(0.025, q, sqrt(q*(1-q)/n)),
+        ymax_classic=qnorm(0.975, q, sqrt(q*(1-q)/n)),
+        dprev=d_prev_single_param(t, q0, r)
+    ) |>
+    ungroup()
+
+p1 <- ggplot(var_prev_t) +
+    stat_function(
+        fun=\(x) dnorm(x, r, sqrt(var_single_param(30, q0, r)/n)),
+        col=pal_discrete[3], linewidth=1.2
+        # geom="area", fill=pal_discrete[1]
+    ) +
+    stat_function(
+        fun=\(x) dnorm(x, r, sqrt(var_single_param(55, q0, r)/n)),
+        col=pal_discrete[5], linewidth=1.2
+        # geom="area", fill=pal_discrete[1]
+    ) +
+    xlim(r+c(-0.04, 0.04)) +
+    labs(x="growth advantage", y="density") +
+    theme_half_open()
+
+mdprev <- max(var_prev_t$dprev)
+
+p2 <- ggplot(var_prev_t, aes(t)) +
+    # geom_segment(x=30, xend=30, y=-Inf, yend=final_prevalence(30, q0, r), linetype="dashed", linewidth=1, col=pal_discrete[3]) +
+    # geom_segment(x=55, xend=55, y=-Inf, yend=final_prevalence(55, q0, r), linetype="dashed", linewidth=1, col=pal_discrete[5]) +
+    geom_vline(xintercept=30, linetype="dashed", linewidth=1.2, col=pal_discrete[3]) +
+    geom_vline(xintercept=55, linetype="dashed", linewidth=1.2, col=pal_discrete[5]) +
+    geom_line(aes(y=dprev/mdprev), col="gray50", linewidth=1.1, linetype="dotted") +
+    geom_ribbon(aes(ymin=ymin_classic, ymax=ymin), fill=pal_discrete[1], col=NA, alpha=0.65) +
+    geom_ribbon(aes(ymin=ymax, ymax=ymax_classic), fill=pal_discrete[1], col=NA, alpha=0.65) +
+    geom_ribbon(aes(ymin=ymin, ymax=ymax), fill=pal_discrete[7], col=NA, alpha=0.65) +
+    geom_line(aes(y=q), col=pal_discrete[7], linewidth=1.2) +
+    scale_y_continuous(sec.axis=sec_axis(transform=~.*mdprev, name="derivative")) +
+    # scale_x_continuous(breaks=c(0, 5, 10)) +
+    labs(x="days", y="prevalence") +
+    # coord_cartesian(ylim=c(0, 1)) +
+    theme_half_open()
+
+plot_grid(p1, p2, nrow=1, rel_widths=c(0.45, 0.55), labels=c("A", "B"))
+
+ggsave("figs/delta-method-ex.pdf", width=8, height=3.4)

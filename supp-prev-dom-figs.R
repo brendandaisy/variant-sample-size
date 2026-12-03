@@ -11,7 +11,7 @@ pal_discrete <- c("#008080", "#70a494", "#b4c8a8", "#f6edbd", "#ebaa6aff", "#de8
 
 theme_set(theme_half_open())
 
-# Figure SX: sample sizes for prevalence and dominance time for varying r---------
+# Figure S3: sample sizes for prevalence and dominance time for varying r---------
 # highlighting differences between daily and total sequences----------------------
 q0 <- 1e-4
 r <- seq(0.05, 0.20, length.out=100)
@@ -77,7 +77,7 @@ p1 <- nopt_prev_dom_grid |>
     ) +
     scale_y_continuous(expand=expansion()) +
     labs(
-        x="target prevalence",
+        x="observation threshold",
         y="growth advantage",
         fill="sequences\nper day"
     ) +
@@ -108,7 +108,7 @@ p2 <- nopt_prev_dom_grid |>
     ) +
     scale_y_continuous(expand=expansion()) +
     labs(
-        x="target prevalence",
+        x="observation threshold",
         y="growth advantage",
         fill="total\nsequences"
     ) +
@@ -212,9 +212,9 @@ ggsave("figs/supp-prev-dom-grid-2.pdf", width=8, height=7.4)
 # 
 # Figure SY: difference between total sequences of all three metrics--------------
 # Test the difference for a range of r and prev settings, same as previous fig----
-q0 <- seq(1e-4, 1e-2, length.out=15)
-r <- seq(0.05, 0.20, length.out=15)
-qmax <- c(seq(0.01, 0.99, length.out=14), 0.5)
+q0 <- 10^(-2:-4)
+r <- seq(0.05, 0.20, length.out=25)
+qmax <- seq(0.05, 0.95, length.out=25)
 
 nopt_prev_dom_cube <- expand_grid(q0, r, qmax) |> 
     rowwise() |> 
@@ -224,44 +224,54 @@ nopt_prev_dom_cube <- expand_grid(q0, r, qmax) |>
         nopt_prev=nopt_prev(tmax, q0, r),
         nopt_dom=nopt_dom_time(tmax, q0, r),
     ) |> 
-    ungroup()
-
-nopt_prev_dom_grid |> 
-    mutate(hardest=case_when(
+    ungroup() |> 
+    mutate(hardest=fct_inorder(case_when(
+        tmax == 0 ~ NA_character_,
         nopt_prev > nopt_dom & nopt_dom > nopt_r ~ "prevalence > dominance time > growth advantage",
         nopt_dom > nopt_prev & nopt_prev > nopt_r ~ "dominance time > prevalence > growth advantage",
         nopt_dom > nopt_r & nopt_r > nopt_prev ~ "dominance time > growth advantage > prevalence",
-        # TODO can still say that prev > dom for 50% since u tested it.
-        # nopt_r > nopt_prev ~ "growth advantage",
-        # nopt_prev > nopt_r ~ "prevalence",
         .unmatched="error"
-    )) |> 
-    ggtern(aes(qmax, r, q0)) +
-    geom_point(aes(col=hardest)) +
-    limit_tern(T=0.99, L=0.99, R=0.99) +
-    theme_rgbw()
-    # theme_showarrows()
+    )))
 
-nopt_prev_dom_grid |>
-    mutate(hardest=case_when(
-        nopt_prev > nopt_dom & nopt_dom > nopt_r ~ "prevalence > dominance time > growth advantage",
-        nopt_dom > nopt_prev & nopt_prev >= nopt_r ~ "dominance time > prevalence > growth advantage",
-        nopt_dom > nopt_r & nopt_r > nopt_prev ~ "dominance time > growth advantage > prevalence",
-        # TODO can still say that prev > dom for 50% since u tested it.
-        # nopt_r > nopt_prev ~ "growth advantage",
-        # nopt_prev > nopt_r ~ "prevalence",
-        .unmatched="error"
-    )) |>
-    ggplot(aes(qmax, r, fill=fct_inorder(hardest), col=fct_inorder(hardest))) +
+ggplot(nopt_prev_dom_cube, aes(qmax, r, fill=hardest, col=hardest)) +
     geom_tile() +
-    scale_x_continuous(expand=expansion()) +
+    facet_wrap(~q0, nrow=1, labeller=\(x) label_both(x, sep="=")) +
+    scale_x_continuous(
+        expand=expansion(), 
+        breaks=c(0.05, 0.25, 0.5, 0.75, 0.95), labels=scales::label_percent()
+    ) +
     scale_y_continuous(expand=expansion()) +
-    scale_fill_manual(values=pal_discrete[c(7, 3, 5)]) +
-    scale_color_manual(values=pal_discrete[c(7, 3, 5)]) +
-    labs(x="target prevalence", y="growth advantage", fill=NULL, color=NULL) +
-    theme(legend.position="bottom", legend.direction="vertical")
+    scale_fill_manual(values=pal_discrete[c(7, 3, 5)], na.value=NA) +
+    scale_color_manual(values=pal_discrete[c(7, 3, 5)], na.value=NA) +
+    labs(x="observation threshold", y="growth advantage", fill=NULL, color=NULL) +
+    theme(
+        legend.position="bottom", legend.direction="vertical", legend.justification="center",
+        panel.spacing=unit(5, "mm")
+        # axis.text.x=element_text(size=rel(0.9))
+    )
 
-ggsave("figs/supp-diff-prev-dom-r.pdf", width=5, height=5.5)
+ggsave("figs/supp-diff-prev-dom-r.pdf", width=9.1, height=4.4)
+
+# nopt_prev_dom_grid |>
+#     mutate(hardest=case_when(
+#         nopt_prev > nopt_dom & nopt_dom > nopt_r ~ "prevalence > dominance time > growth advantage",
+#         nopt_dom > nopt_prev & nopt_prev >= nopt_r ~ "dominance time > prevalence > growth advantage",
+#         nopt_dom > nopt_r & nopt_r > nopt_prev ~ "dominance time > growth advantage > prevalence",
+#         # TODO can still say that prev > dom for 50% since u tested it.
+#         # nopt_r > nopt_prev ~ "growth advantage",
+#         # nopt_prev > nopt_r ~ "prevalence",
+#         .unmatched="error"
+#     )) |>
+#     ggplot(aes(qmax, r, fill=fct_inorder(hardest), col=fct_inorder(hardest))) +
+#     geom_tile() +
+#     scale_x_continuous(expand=expansion()) +
+#     scale_y_continuous(expand=expansion()) +
+#     scale_fill_manual(values=pal_discrete[c(7, 3, 5)]) +
+#     scale_color_manual(values=pal_discrete[c(7, 3, 5)]) +
+#     labs(x="target prevalence", y="growth advantage", fill=NULL, color=NULL) +
+#     theme(legend.position="bottom", legend.direction="vertical")
+# 
+# ggsave("figs/supp-diff-prev-dom-r.pdf", width=5, height=5.5)
 
 nopt_diff_rq <- expand_grid(qmax, r) |> 
     rowwise() |> 
