@@ -49,10 +49,15 @@ nopt_dom_time_qmax <- function(qmax, q0, r, error=0.15, level=0.05, b=1, tau=0) 
 }
 
 # TODO q in [0, 1]
-nopt_prev_classic <- function(q, error=0.15, level=0.05) {
+nopt_prev_classic <- function(tmax, q0, r, error=0.15, level=0.05, b=1) {
+    q_true <- final_prevalence(tmax, q0, r)
+    q_star <- final_prevalence(tmax, (b*q0) / ((b-1)*q0 + 1), r)
     Z <- qnorm(1 - level/2)
-    err_abs <- error*q
-    (Z/err_abs)^2 * q * (1 - q)
+    n <- ((Z^2) * q_star * (1 - q_star))/((q_star * error)^2)
+    
+    # correcting the observed prevalence for detection bias scales its relative error
+    # by a factor of 1 + (c_ratio - 1) * p_v1 (delta method)
+    n * (1 + (b - 1) * q_true)^2
 }
 
 # Solving for the observation period given n and desired accuracy-----------------

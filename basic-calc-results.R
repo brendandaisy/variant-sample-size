@@ -29,9 +29,10 @@ nopt_growth_adv(tmax, q0, r, b=1.37, tau=2)
 # for reference, what prevalence is after tmax weeks
 final_prevalence(tmax, q0, r)
 
-nopt_prev_classic(final_prevalence(tmax, q0, r))
+nopt_prev_classic(tmax, q0, r)
 nopt_prev(tmax, q0, r)
 nopt_prev(tmax, q0, r, b=1.37)
+nopt_prev_classic(tmax, q0, r, b=1.37)
 nopt_prev(10, q0, r, b=1.37, tau=2)
     
 # plots for desired prevalence on log-log scale-----------------------------------
